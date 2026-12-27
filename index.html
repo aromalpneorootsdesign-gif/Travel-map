@@ -1,0 +1,70 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Travel Timeline 2026</title>
+<style>body{margin:0;background:#06101c;color:#fff;font:15px system-ui,sans-serif;text-align:center}canvas{height:65vh;max-width:100%;aspect-ratio:9/16}button{font:600 16px system-ui;padding:12px 20px;margin:8px;border:0;border-radius:24px;background:#2ee6a8;color:#06101c}</style></head><body>
+<div><p><label>1. Choose travel-data-2026.json<br><input type="file" id="f" accept=".json,application/json"></label></p><button id="go" hidden>Load satellite map &amp; record video</button><div id="st">Your data file is read on this device only and is not uploaded.</div></div><canvas id="c" width="1080" height="1920"></canvas>
+<script>
+function start(D){
+const P=D.pts,S=D.scenes,W=1080,H=1920,FPS=30,N=28*FPS;
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const col=t=>t<0?D.home[1]:D.trips[t][1];
+// head position for every frame
+const F=[];{let t0=0;for(const s of S){const n=Math.round((t0+s.d)*FPS)-Math.round(t0*FPS);t0+=s.d;let tot=0;for(let i=s.a+1;i<=s.b;i++)tot+=P[i][4];let i=s.a+1,acc=0;
+for(let k=1;k<=n;k++){const want=tot*k/n;while(i<s.b&&acc+P[i][4]<want){acc+=P[i][4];i++}const u=Math.min(1,Math.max(0,(want-acc)/(P[i][4]||1))),a=P[i-1],b=P[i];
+F.push({s,i,x:a[0]+(b[0]-a[0])*u,y:a[1]+(b[1]-a[1])*u,km:a[2]+(b[2]-a[2])*u,t:b[3],air:b[6]})}}}
+const M=F.length;
+// camera
+function fit(x0,x1,y0,y1,min){const dx=Math.max(x1-x0,min),dy=Math.max(y1-y0,min);return{x:(x0+x1)/2,y:(y0+y1)/2,z:Math.log(Math.min(W*.68/dx,H*.46/dy))}}
+const T=F.map((f,n)=>{let x0=f.x,x1=f.x,y0=f.y,y1=f.y;const add=p=>{x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])};
+const a=F[Math.max(0,n-18)],b=F[Math.min(M-1,n+14)];const lo=a.s===f.s?a.i:f.s.a,hi=b.s===f.s?b.i:f.s.b;
+for(let i=lo-1;i<=hi;i++)if(i>=0)add(P[i]);return fit(x0,x1,y0,y1,.0009)});
+function smooth(k,sig){return T.map((_,n)=>{let s=0,w=0;for(let j=-3*sig;j<=3*sig;j++){const m=Math.min(M-1,Math.max(0,n+j)),q=Math.exp(-j*j/2/sig/sig);s+=T[m][k]*q;w+=q}return s/w})}
+const Z=smooth('z',9),X=smooth('x',6),Y=smooth('y',6);
+const CAM=F.map((f,n)=>{const z=Math.exp(Z[n]);let x=X[n],y=Y[n];const mx=W*.36/z,my=H*.25/z;x=Math.min(f.x+mx,Math.max(f.x-mx,x));y=Math.min(f.y+my,Math.max(f.y-my,y));return{x,y,z}});
+const all=fit(Math.min(...P.map(p=>p[0])),Math.max(...P.map(p=>p[0])),Math.min(...P.map(p=>p[1])),Math.max(...P.map(p=>p[1])),.01);
+const last=CAM[M-1];
+function camAt(n){if(n<M)return CAM[n];let u=Math.min(1,(n-M)/(FPS*1.4));u=u*u*(3-2*u);const z0=Math.log(last.z),z=Math.exp(z0+(all.z+.08-z0)*u),v=(1/last.z-1/z)/(1/last.z-1/Math.exp(all.z+.08)||1);return{x:last.x+(all.x-last.x)*v,y:last.y+(all.y-last.y)*v,z}}
+const sx=(c,x)=>(x-c.x)*c.z+W/2, sy=(c,y)=>(y-c.y)*c.z+H*.56;
+// tiles
+let SAT=false;const tiles=new Map();
+const url=(z,x,y)=>`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+function need(c){const z=Math.max(2,Math.min(16,Math.round(Math.log2(c.z/256)-.5))),n=2**z,out=[];
+for(let tx=Math.floor((c.x-W/2/c.z)*n);tx<=Math.floor((c.x+W/2/c.z)*n);tx++)for(let ty=Math.max(0,Math.floor((c.y-H*.56/c.z)*n));ty<=Math.min(n-1,Math.floor((c.y+H*.44/c.z)*n));ty++)out.push([z,tx,ty]);return out}
+const key=(z,x,y)=>z+'/'+(((x%2**z)+2**z)%2**z)+'/'+y;
+async function preload(){const want=new Set();for(let n=0;n<N;n++)for(const[z,x,y]of need(camAt(n))){want.add(key(z,x,y));if(z>4)want.add(key(z-3,x>>3,y>>3))}
+const q=[...want];let done=0,bad=0;const st=document.getElementById('st');
+await Promise.all(Array.from({length:12},async()=>{while(q.length){const k=q.pop(),[z,x,y]=k.split('/').map(Number);await new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{tiles.set(k,im);res()};im.onerror=()=>{bad++;res()};im.src=url(z,x,y);setTimeout(res,15000)});st.textContent=`Loading map ${++done} / ${want.size}`}}));
+if(bad>want.size*.3)throw new Error('Map tiles did not load. Check your connection or ad blocker.');SAT=true}
+function base(c){g.fillStyle='#0a1a2c';g.fillRect(0,0,W,H);
+if(SAT){for(const[z,x,y]of need(c)){const n=2**z,px=sx(c,x/n),py=sy(c,y/n),s=c.z/n;let im=tiles.get(key(z,x,y));
+if(im)g.drawImage(im,px,py,s+1,s+1);else{im=z>4&&tiles.get(key(z-3,x>>3,y>>3));if(im)g.drawImage(im,(((x%8)+8)%8)*32,(y%8)*32,32,32,px,py,s+1,s+1)}}
+g.fillStyle='rgba(0,8,20,.12)';g.fillRect(0,0,W,H)}
+else{const deg=360*W/c.z;const step=[.1,.25,.5,1,2,5,10,30].find(v=>deg/v<8)||60;g.strokeStyle='rgba(120,170,220,.13)';g.lineWidth=2;g.beginPath();
+const d=step/360;for(let x=Math.floor((c.x-W/2/c.z)/d)*d;x<c.x+W/2/c.z;x+=d){g.moveTo(sx(c,x),0);g.lineTo(sx(c,x),H)}
+for(let y=Math.floor((c.y-H*.6/c.z)/d)*d;y<c.y+H*.5/c.z;y+=d){g.moveTo(0,sy(c,y));g.lineTo(W,sy(c,y))}g.stroke()}}
+function text(s,x,y,size,weight=800,fill='#fff',align='center'){g.font=`${weight} ${size}px Inter, -apple-system, system-ui, sans-serif`;g.textAlign=align;g.lineJoin='round';g.lineWidth=size*.16;g.strokeStyle='rgba(0,0,0,.8)';g.strokeText(s,x,y);g.fillStyle=fill;g.fillText(s,x,y)}
+function routes(c,upto,head){g.lineCap=g.lineJoin='round';
+for(const s of S){if(s.a>=upto&&head)break;const end=head?Math.min(s.b,upto-1):s.b;g.beginPath();g.moveTo(sx(c,P[s.a][0]),sy(c,P[s.a][1]));let lx=1e9,ly=0;
+for(let i=s.a+1;i<=end;i++){const px=sx(c,P[i][0]),py=sy(c,P[i][1]);if(Math.hypot(px-lx,py-ly)>2||i===end){g.lineTo(px,py);lx=px;ly=py}}
+if(head&&s===head.s)g.lineTo(sx(c,head.x),sy(c,head.y));
+g.strokeStyle='rgba(0,0,0,.55)';g.lineWidth=11;g.stroke();g.strokeStyle=col(s.t);g.lineWidth=6;g.stroke()}}
+function labels(c){const boxes=[];for(const[name,la,lo]of D.cities){const s=Math.sin(la*Math.PI/180),y=.5-Math.log((1+s)/(1-s))/(4*Math.PI);let x=(lo+180)/360;x+=Math.round(c.x-x);
+const px=sx(c,x),py=sy(c,y);if(px<60||px>W-60||py<460||py>H-170||boxes.some(b=>Math.abs(b[0]-px)<230&&Math.abs(b[1]-py)<60))continue;boxes.push([px,py]);
+g.fillStyle='#fff';g.beginPath();g.arc(px,py,5,0,7);g.fill();text(name,px,py-18,32,600)}}
+const nf=v=>Math.round(v).toLocaleString('en-US'),mon=t=>new Date((t+14400)*1000).toLocaleString('en-US',{month:'short',year:'numeric',timeZone:'UTC'});
+function draw(n){const c=camAt(n),end=n>=M,f=F[Math.min(n,M-1)];base(c);routes(c,f.i,end?null:f);labels(c);
+let gr=g.createLinearGradient(0,0,0,520);gr.addColorStop(0,'rgba(0,0,0,.65)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(0,0,W,520);
+if(!end){const px=sx(c,f.x),py=sy(c,f.y),cl=col(f.s.t);g.fillStyle=cl;g.globalAlpha=.35;g.beginPath();g.arc(px,py,30+6*Math.sin(n/4),0,7);g.fill();g.globalAlpha=1;g.fillStyle='#fff';g.beginPath();g.arc(px,py,16,0,7);g.fill();g.lineWidth=5;g.strokeStyle=cl;g.stroke();
+text((f.air?'✈ ':'')+'+'+nf(f.km-f.s.km0)+' km',px,py+68,42)}
+text(nf(f.km)+' km',W/2,190,140,900);text(end?'2026':mon(f.t),W/2,260,48,700);text('My Travel Timeline 2026',W/2,345,66,800);
+if(!end){const name=f.s.t<0?D.home[0]:D.trips[f.s.t][0];g.font='700 38px Inter, system-ui, sans-serif';const w=g.measureText(name).width+56;g.fillStyle=col(f.s.t);g.beginPath();g.roundRect((W-w)/2,385,w,66,33);g.fill();g.fillStyle='#06101c';g.textAlign='center';g.fillText(name,W/2,431)}
+else{g.globalAlpha=Math.min(1,(n-M)/30);const items=[...D.trips.map((t,i)=>({name:t[0],c:t[1],km:S.filter(s=>s.t===i).reduce((a,s)=>a+s.km,0),m:mon(P[S.find(s=>s.t===i).a][3]).slice(0,3)})),{name:'UAE drives & days out',c:D.home[1],km:S.filter(s=>s.t<0).reduce((a,s)=>a+s.km,0),m:'All year'}];
+g.fillStyle='rgba(4,12,24,.82)';g.beginPath();g.roundRect(60,1200,960,items.length*70+50,36);g.fill();items.forEach((it,i)=>{const y=1270+i*70;g.fillStyle=it.c;g.beginPath();g.arc(112,y-13,16,0,7);g.fill();text(it.name,148,y,36,700,'#fff','left');text(it.m+' · '+nf(it.km)+' km',978,y,32,600,'#cfe0f0','right')});g.globalAlpha=1}
+if(SAT)text('Imagery © Esri, Maxar, Earthstar Geographics',W/2,H-24,22,500)}
+window.draw=draw;window.N=N;draw(0);
+document.getElementById('go').onclick=async e=>{const b=e.target,st=document.getElementById('st');b.disabled=true;try{navigator.wakeLock&&navigator.wakeLock.request("screen").catch(()=>{});await preload();
+const type=['video/mp4;codecs=avc1.640028','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+draw(0);const rec=new MediaRecorder(cv.captureStream(FPS),{mimeType:type,videoBitsPerSecond:12e6}),parts=[];rec.ondataavailable=e=>parts.push(e.data);
+rec.onstop=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type}));a.download='travel-2026-satellite.'+(type.includes('mp4')?'mp4':'webm');a.textContent='Save video';a.style.color='#2ee6a8';st.textContent='Done. ';st.appendChild(a);a.click();b.disabled=false};
+rec.start();st.textContent='Recording 28 seconds…';const t0=performance.now();(function tick(now){const n=Math.floor((now-t0)/1000*FPS);if(n>=N){draw(N-1);setTimeout(()=>rec.stop(),200);return}draw(Math.max(0,n));requestAnimationFrame(tick)})(t0)}catch(err){st.textContent=err.message;b.disabled=false}};
+}
+document.getElementById('f').onchange=async e=>{try{const D=JSON.parse(await e.target.files[0].text());if(!D.pts)throw 0;start(D);e.target.parentNode.hidden=true;document.getElementById('go').hidden=false;document.getElementById('st').textContent='Data loaded. Now tap the button.'}catch(x){document.getElementById('st').textContent='Could not read that file. Choose travel-data-2026.json.'}};
+</script></body></html>
